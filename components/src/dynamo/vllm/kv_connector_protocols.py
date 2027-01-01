@@ -131,6 +131,10 @@ class LMCacheMPConnectorProtocol(KvConnectorProtocol):
         return {}
 
 
+# Connector names backed by ``NixlConnectorProtocol`` that rely on vLLM's
+# NIXL side channel host configuration.
+NIXL_CONNECTOR_NAMES: Tuple[str, ...] = ("NixlConnector", "NeuronNixlConnector")
+
 # Keyed by ``KVTransferConfig.kv_connector``. One entry per connector.
 KV_CONNECTOR_PROTOCOLS: Dict[str, Type[KvConnectorProtocol]] = {
     "NixlConnector": NixlConnectorProtocol,

@@ -587,12 +587,91 @@ def test_uses_nixl_connector_direct_and_nested():
     [
         (("NixlConnector", "OffloadingConnector"), True),
         (("OffloadingConnector", "NixlConnector"), True),
+        (("NeuronNixlConnector", "OffloadingConnector"), True),
+        (("OffloadingConnector", "NeuronNixlConnector"), True),
         (("OffloadingConnector",), False),
     ],
 )
 def test_uses_nixl_connector_multi(connector_names, expected):
     extra = {"connectors": [{"kv_connector": name} for name in connector_names]}
     assert _uses_nixl_connector(_make_engine_cfg("MultiConnector", extra)) is expected
+
+
+_PD_LMCACHE_NEURON_NIXL = {
+    "connectors": [
+        {"kv_connector": "LMCacheConnectorV1", "kv_role": "kv_both"},
+        {"kv_connector": "NeuronNixlConnector", "kv_role": "kv_producer"},
+    ]
+}
+
+
+def test_uses_nixl_connector_neuron_direct_and_nested():
+    """Test _uses_nixl_connector for direct and PdConnector-nested NeuronNixlConnector."""
+    assert _uses_nixl_connector(_make_engine_cfg("NeuronNixlConnector")) is True
+    assert (
+        _uses_nixl_connector(_make_engine_cfg("PdConnector", _PD_LMCACHE_NEURON_NIXL))
+        is True
+    )
+
+
+@pytest.mark.parametrize(
+    "kv_transfer_config",
+    [
+        _make_engine_cfg("NixlConnector").kv_transfer_config,
+        _make_engine_cfg("NeuronNixlConnector").kv_transfer_config,
+        _make_engine_cfg("PdConnector", _PD_LMCACHE_NEURON_NIXL).kv_transfer_config,
+        _make_engine_cfg(
+            "MultiConnector",
+            {
+                "connectors": [
+                    {"kv_connector": "NeuronNixlConnector", "kv_role": "kv_producer"},
+                    {"kv_connector": "OffloadingConnector", "kv_role": "kv_both"},
+                ]
+            },
+        ).kv_transfer_config,
+    ],
+    ids=[
+        "NixlConnector",
+        "NeuronNixlConnector",
+        "PdConnector[NeuronNixlConnector]",
+        "MultiConnector[NeuronNixlConnector]",
+    ],
+)
+def test_update_engine_config_resolves_side_channel_host_for_nixl_connectors(
+    monkeypatch, kv_transfer_config
+):
+    """Verify side-channel host resolution runs for NIXL and Neuron NIXL configs."""
+    monkeypatch.delenv("VLLM_NIXL_SIDE_CHANNEL_HOST", raising=False)
+    dynamo_cfg = _make_dynamo_config(disaggregation_mode=DisaggregationMode.PREFILL)
+    engine_cfg = _make_engine_config_with_runner(kv_transfer_config=kv_transfer_config)
+
+    with patch(
+        "dynamo.vllm.args.ensure_side_channel_host",
+        side_effect=lambda: os.environ.__setitem__(
+            "VLLM_NIXL_SIDE_CHANNEL_HOST", "10.0.0.5"
+        ),
+    ) as mock_ensure:
+        update_engine_config_with_dynamo(dynamo_cfg, engine_cfg)
+
+    mock_ensure.assert_called_once_with()
+    assert os.environ["VLLM_NIXL_SIDE_CHANNEL_HOST"] == "10.0.0.5"
+
+
+def test_update_engine_config_skips_side_channel_host_for_non_nixl_connector(
+    monkeypatch,
+):
+    """Verify non-NIXL connectors do not trigger NIXL side-channel resolution."""
+    monkeypatch.delenv("VLLM_NIXL_SIDE_CHANNEL_HOST", raising=False)
+    dynamo_cfg = _make_dynamo_config(disaggregation_mode=DisaggregationMode.PREFILL)
+    engine_cfg = _make_engine_config_with_runner(
+        kv_transfer_config=_make_engine_cfg("OffloadingConnector").kv_transfer_config
+    )
+
+    with patch("dynamo.vllm.args.ensure_side_channel_host") as mock_ensure:
+        update_engine_config_with_dynamo(dynamo_cfg, engine_cfg)
+
+    mock_ensure.assert_not_called()
+    assert "VLLM_NIXL_SIDE_CHANNEL_HOST" not in os.environ
 
 
 @pytest.mark.parametrize("wrapper", [None, "PdConnector", "MultiConnector"])
