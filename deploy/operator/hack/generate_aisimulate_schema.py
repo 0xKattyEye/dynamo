@@ -31,14 +31,25 @@ def generated_files(root: Path) -> dict[Path, str]:
         raise ValueError(f"{requirements} must contain exactly one aisim== pin")
     pinned = pins[0]
     project = tomllib.loads((root / "pyproject.toml").read_text())
-    python_pins = [
+    base_ais_pins = [
         dependency.split(";", 1)[0].strip()
         for dependency in project["project"]["dependencies"]
         if re.match(r"^aisim\b", dependency)
     ]
+    if base_ais_pins:
+        raise ValueError(
+            "pyproject.toml must keep aisim in project.optional-dependencies.ais, not base dependencies"
+        )
+    python_pins = [
+        dependency.split(";", 1)[0].strip()
+        for dependency in project["project"]
+        .get("optional-dependencies", {})
+        .get("ais", [])
+        if re.match(r"^aisim\b", dependency)
+    ]
     if python_pins != [f"aisim=={pinned}"]:
         raise ValueError(
-            "pyproject.toml and requirements.aisimulate.txt must pin the same AISimulate version"
+            "pyproject.toml optional-dependencies.ais and requirements.aisimulate.txt must pin the same AISimulate version"
         )
     installed = importlib.metadata.version("aisim")
     if installed != pinned:

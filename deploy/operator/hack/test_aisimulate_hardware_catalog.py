@@ -34,13 +34,22 @@ PYPROJECT_PATH = REPO_ROOT / "pyproject.toml"
 
 def _pinned_version() -> Version:
     with PYPROJECT_PATH.open("rb") as stream:
-        dependencies = tomllib.load(stream)["project"]["dependencies"]
+        project = tomllib.load(stream)["project"]
+    base_ais = [
+        dependency
+        for dependency in project["dependencies"]
+        if canonicalize_name(Requirement(dependency).name) == "aisim"
+    ]
+    assert not base_ais, "aisim must remain opt-in under project.optional-dependencies.ais"
+    dependencies = project.get("optional-dependencies", {}).get("ais", [])
     requirements = [
         Requirement(dependency)
         for dependency in dependencies
         if canonicalize_name(Requirement(dependency).name) == "aisim"
     ]
-    assert len(requirements) == 1, "pyproject.toml must contain one AISimulate pin"
+    assert (
+        len(requirements) == 1
+    ), "pyproject.toml optional-dependencies.ais must contain one AISimulate pin"
 
     requirement = requirements[0]
     specifiers = list(requirement.specifier)

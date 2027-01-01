@@ -190,9 +190,11 @@ def test_no_manifest_installs_retired_aic_distributions() -> None:
         "optional": True,
         "features": ["python"],
     }
+    assert "aisim" not in _requirement_names(root_project["dependencies"])
+    ais_extra = root_project.get("optional-dependencies", {}).get("ais", [])
     requirement = next(
         Requirement(item)
-        for item in root_project["dependencies"]
+        for item in ais_extra
         if canonicalize_name(Requirement(item).name) == "aisim"
     )
     if "git" in canonical_core:

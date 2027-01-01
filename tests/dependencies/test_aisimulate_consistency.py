@@ -44,13 +44,26 @@ def _root_configs() -> tuple[dict, dict]:
     return pyproject, cargo
 
 
-def _python_requirement(pyproject: dict) -> Requirement:
+def _python_requirement(pyproject: dict, *, optional_extra: str | None = None) -> Requirement:
+    dependencies = pyproject["project"]["dependencies"]
+    if optional_extra is not None:
+        base_matches = [
+            Requirement(requirement)
+            for requirement in dependencies
+            if canonicalize_name(Requirement(requirement).name) == "aisim"
+        ]
+        assert not base_matches, "ai-dynamo base dependencies must not require aisim"
+        dependencies = (
+            pyproject["project"].get("optional-dependencies", {}).get(optional_extra, [])
+        )
     matches = [
         Requirement(requirement)
-        for requirement in pyproject["project"]["dependencies"]
+        for requirement in dependencies
         if canonicalize_name(Requirement(requirement).name) == "aisim"
     ]
-    assert len(matches) == 1, "ai-dynamo must declare one AISimulate dependency"
+    assert (
+        len(matches) == 1
+    ), f"ai-dynamo must declare one AISimulate dependency (extra={optional_extra!r})"
     return matches[0]
 
 
@@ -94,7 +107,7 @@ def _locked_cargo_version(path: Path) -> Version:
 
 def test_dynamo_pins_matching_published_aisimulate_releases() -> None:
     pyproject, cargo = _root_configs()
-    python_requirement = _python_requirement(pyproject)
+    python_requirement = _python_requirement(pyproject, optional_extra="ais")
     python_version = _exact_version(python_requirement)
     container_requirement = _requirements_file_aisimulate_requirement(
         AISIMULATE_REQUIREMENTS
@@ -139,7 +152,7 @@ def test_dynamo_pins_matching_published_aisimulate_releases() -> None:
 
 def test_container_stages_the_published_aisimulate_wheel() -> None:
     pyproject, _ = _root_configs()
-    python_version = _exact_version(_python_requirement(pyproject))
+    python_version = _exact_version(_python_requirement(pyproject, optional_extra="ais"))
     container_version = _exact_version(
         _requirements_file_aisimulate_requirement(AISIMULATE_REQUIREMENTS)
     )
@@ -177,7 +190,7 @@ def test_installed_aisimulate_matches_the_declared_release() -> None:
     if sys.version_info < (3, 11) or sys.version_info >= (3, 14):
         pytest.skip("AISimulate supports Python 3.11 through 3.13")
     pyproject, _ = _root_configs()
-    expected = _exact_version(_python_requirement(pyproject))
+    expected = _exact_version(_python_requirement(pyproject, optional_extra="ais"))
 
     assert Version(metadata.version("aisim")) == expected
 
@@ -187,6 +200,7 @@ def test_ai_dynamo_registers_only_its_aisimulate_providers() -> None:
     project = pyproject["project"]
 
     extras = set(project.get("optional-dependencies", {}))
+    assert "ais" in extras
     assert {"sweeper", "simulate", "simulation"}.isdisjoint(extras)
     assert project["entry-points"]["aisim.sweep_config_providers"] == {
         "dynamo.planner": "dynamo.planner.simulation:create_provider",

@@ -12,6 +12,7 @@ import tempfile
 import textwrap
 import zipfile
 from email.parser import Parser
+from packaging.requirements import Requirement
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
@@ -129,11 +130,40 @@ def assert_core_wheel_metadata(wheelhouse: Path, target_arch: str | None) -> Non
 
     ai_meta = wheel_metadata(ai_dynamo)
     runtime_meta = wheel_metadata(runtime)
-    requires = "\n".join(ai_meta.get("Requires-Dist", []))
+    raw_requires = ai_meta.get("Requires-Dist", [])
+    requires = "\n".join(raw_requires)
     runtime_version = runtime_meta["Version"]
     if f"ai-dynamo-runtime=={runtime_version}" not in requires.replace(" ", ""):
         raise AssertionError(
             f"{ai_dynamo.name} does not pin local runtime version {runtime_version}"
+        )
+
+    parsed_reqs = [Requirement(item) for item in raw_requires]
+    base_env = {"python_version": "3.12", "extra": ""}
+    ais_env = {"python_version": "3.12", "extra": "ais"}
+    base_ais = [
+        req
+        for req in parsed_reqs
+        if canonical_name(req.name) == "aisim"
+        and (req.marker is None or req.marker.evaluate(base_env))
+    ]
+    if base_ais:
+        raise AssertionError(
+            f"{ai_dynamo.name} base dependencies must not require aisim: {base_ais}"
+        )
+    if "ais" not in set(ai_meta.get("Provides-Extra", [])):
+        raise AssertionError(f"{ai_dynamo.name} must expose the 'ais' optional extra")
+    ais_extra_reqs = [
+        req
+        for req in parsed_reqs
+        if canonical_name(req.name) == "aisim"
+        and req.marker is not None
+        and req.marker.evaluate(ais_env)
+    ]
+    if len(ais_extra_reqs) != 1:
+        raise AssertionError(
+            f"{ai_dynamo.name}[ais] must declare exactly one aisim requirement, "
+            f"found {ais_extra_reqs}"
         )
 
     for wheel in (ai_dynamo, runtime):
@@ -377,6 +407,7 @@ def assert_dynamo_local_install(
 def run_core_import_smoke(venv_python: Path) -> None:
     code = r"""
 import importlib.metadata as metadata
+import importlib.util
 
 import dynamo.runtime as runtime
 from dynamo._core import __version__
@@ -384,6 +415,8 @@ from dynamo._core import __version__
 assert runtime
 assert __version__[0].isdigit()
 assert metadata.version("ai-dynamo") == metadata.version("ai-dynamo-runtime")
+assert importlib.util.find_spec("aisim") is None
+assert importlib.util.find_spec("aisim_core") is None
 """
     run([str(venv_python), "-c", code])
 
@@ -474,12 +507,12 @@ def install_mocker_support(wheelhouse: Path, python_spec: str) -> None:
 
     venv_python = create_venv(python_spec)
     try:
-        # AISimulate is a direct ai-dynamo dependency on supported Python versions
-        # and provides the canonical estimator used by Mocker.
+        # AISimulate is an opt-in extra (`ai-dynamo[ais]`) on supported Python
+        # versions and provides the canonical estimator used by Mocker.
         pip_install(
             venv_python,
             wheelhouse,
-            [str(runtime), str(ai_dynamo)],
+            [str(runtime), f"{ai_dynamo}[ais]"],
         )
         pip_check(venv_python)
         assert_dynamo_local_install(venv_python, wheelhouse, ai_dynamo, runtime)
